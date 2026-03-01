@@ -79,6 +79,35 @@ export const generateResponseStream = async (userQuery: string, format: string, 
   }
 
   try {
+      // For static deployment (GitHub Pages), we might want to call Gemini directly if the proxy is not available
+      // or if we are in a production build that doesn't have a backend.
+      const isStatic = window.location.hostname.includes('github.io') || 
+                       window.location.hostname.includes('run.app') || 
+                       window.location.protocol === 'file:' ||
+                       !window.location.hostname; // Handle empty hostname for some local setups
+      
+      if (isStatic) {
+          const ai = new GoogleGenAI({ apiKey });
+          const responseStream = await ai.models.generateContentStream({
+              model: 'gemini-3-flash-preview',
+              contents: [{ role: 'user', parts: parts }],
+              config: {
+                  temperature: 0.3,
+                  tools: [{ googleSearch: {} }]
+              }
+          });
+
+          return {
+              async *[Symbol.asyncIterator]() {
+                  for await (const chunk of responseStream) {
+                      if (chunk.text) {
+                          yield { text: chunk.text };
+                      }
+                  }
+              }
+          };
+      }
+
       const response = await fetch('/api/gemini/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -142,6 +171,21 @@ export const generateUpdatedRules = async (userInstruction: string, currentRules
     const prompt = `Rewrite these rules based on: "${userInstruction}"\n\nCURRENT RULES:\n${currentRules}`;
 
     try {
+        const isStatic = window.location.hostname.includes('github.io') || 
+                         window.location.hostname.includes('run.app') || 
+                         window.location.protocol === 'file:' ||
+                         !window.location.hostname;
+
+        if (isStatic) {
+            const ai = new GoogleGenAI({ apiKey });
+            const response = await ai.models.generateContent({
+                model: 'gemini-3-flash-preview',
+                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                config: { temperature: 0.1 }
+            });
+            return { updatedRules: response.text?.trim() || currentRules, confirmationMessage: "Rules updated." };
+        }
+
         const response = await fetch('/api/gemini/generate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
